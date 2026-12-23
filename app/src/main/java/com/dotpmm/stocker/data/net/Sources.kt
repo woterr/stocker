@@ -1,6 +1,7 @@
 package com.dotpmm.stocker.data.net
 
 import com.dotpmm.stocker.domain.model.Market
+import com.dotpmm.stocker.domain.nlp.Names
 import java.net.URLEncoder
 
 enum class SourceKind { Official, Publisher, GoogleNews }
@@ -80,9 +81,18 @@ object Sources {
     const val PRICES_SOURCE_ID = "yahoo-prices"
     const val PRICES_SOURCE_NAME = "Yahoo Finance · prices"
 
-    /** Per-company query. Quoted name plus finance words keeps unrelated namesakes out. */
+    /**
+     * Per-company query. The terms name things that can move a stock next; asking for "shares OR stock" returns
+     * mostly quote pages and reports of the day's trading.
+     */
     fun companyUrl(name: String, market: Market): String {
-        val terms = if (market == Market.India) "shares OR stock OR results OR earnings" else "stock OR shares OR earnings"
-        return googleNewsUrl("\"$name\" ($terms) when:7d", market)
+        val terms = if (market == Market.India) {
+            "results OR earnings OR order OR contract OR deal OR acquisition OR stake OR approval OR guidance OR " +
+                "\"target price\" OR dividend OR SEBI OR penalty OR \"board meeting\""
+        } else {
+            // No "deal" or "order" here: for consumer brands they return shopping pages.
+            "earnings OR revenue OR guidance OR acquisition OR antitrust OR lawsuit OR shares OR \"price target\" OR downgrade"
+        }
+        return googleNewsUrl("\"${Names.clean(name)}\" ($terms) when:7d", market)
     }
 }

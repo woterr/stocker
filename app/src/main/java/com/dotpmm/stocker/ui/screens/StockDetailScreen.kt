@@ -79,7 +79,9 @@ fun StockDetailScreen(
     val hasPrice = stock.market == Market.India
 
     val quote by rememberQuery<Quote?>(null, stock.ticker) { store.quoteOf(stock) }
-    val news by rememberQuery(emptyList<NewsItem>(), stock.ticker, sortIndex) {
+    val news by rememberQuery(
+        emptyList<NewsItem>(), stock.ticker, sortIndex, settings.newsWindowDays, settings.clusterDuplicates,
+    ) {
         store.newsFor(stock.ticker, top = sortIndex == 1)
     }
     val events by rememberQuery(emptyList<UpcomingEvent>(), stock.ticker) { store.eventsFor(stock.ticker) }
@@ -315,7 +317,7 @@ private fun TonePanel(counts: com.dotpmm.stocker.domain.model.ToneCounts, runnin
                 }
             } else {
                 Text(
-                    if (running) "Gathering news…" else "No stories in the last 3 days. Try refreshing.",
+                    if (running) "Gathering news…" else "No market-moving stories in the last 3 days.",
                     style = Type.Caption,
                 )
             }

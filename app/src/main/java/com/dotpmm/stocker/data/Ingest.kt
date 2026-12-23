@@ -3,11 +3,15 @@ package com.dotpmm.stocker.data
 import com.dotpmm.stocker.data.db.StockerDb
 import com.dotpmm.stocker.data.net.RawItem
 import com.dotpmm.stocker.domain.model.Article
+import com.dotpmm.stocker.domain.model.Market
+import com.dotpmm.stocker.domain.model.Tone
 import com.dotpmm.stocker.domain.model.WatchStock
 import com.dotpmm.stocker.domain.nlp.EventExtractor
 import com.dotpmm.stocker.domain.nlp.EventTagger
 import com.dotpmm.stocker.domain.nlp.Linker
 import com.dotpmm.stocker.domain.nlp.Sentiment
+import com.dotpmm.stocker.domain.nlp.StoryFilter
+import com.dotpmm.stocker.domain.nlp.StoryMatch
 import com.dotpmm.stocker.domain.nlp.TextUtil
 
 /** A fetched item with the context needed to ingest it. */
@@ -17,6 +21,8 @@ data class Candidate(
     val credibility: Double,
     /** Ticker whose per-company query returned this item, if any. */
     val owner: String?,
+    /** Market the feed or query covers. Stories are only filed under companies listed there. */
+    val market: Market,
 )
 
 /**
@@ -24,18 +30,24 @@ data class Candidate(
  * No AI is involved anywhere in this class.
  */
 class Ingest(private val db: StockerDb) {
-    private class Known(val id: String, var cluster: String, val tokens: Set<String>, val publishedAt: Long)
+    private class Known(val cluster: String, val key: StoryMatch.Key, val publishedAt: Long)
 
-    private val dedupeWindowMs = 48L * 3_600_000L
+    // Long enough to bridge a weekend, when the same Friday story is still being re-reported on Monday.
+    private val dedupeWindowMs = 72L * 3_600_000L
     private val maxAgeMs = 14L * 24L * 3_600_000L
 
     /** Returns the number of new articles stored. */
     fun process(candidates: List<Candidate>, stocks: List<WatchStock>, now: Long): Int {
         if (candidates.isEmpty() || stocks.isEmpty()) return 0
         val linker = Linker(stocks)
-        val known = ArrayList<Known>()
-        for (k in db.recentForDedupe(now - 4L * 24L * 3_600_000L)) {
-            known.add(Known(k.id, k.cluster, TextUtil.tokens(TextUtil.normalizeTitle(k.title)), k.publishedAt))
+        // Grouped by company: only stories about the same company can be the same story.
+        val known = HashMap<String, ArrayList<Known>>()
+        fun remember(tickers: Set<String>, k: Known) = tickers.forEach { known.getOrPut(it) { ArrayList() }.add(k) }
+        for ((_, rows) in db.recentForDedupe(now - maxAgeMs - dedupeWindowMs).groupBy { it.id }) {
+            val tickers = rows.map { it.ticker }.toSet()
+            val named = rows.filter { it.strength >= 1.0 }.map { it.ticker }.toSet()
+            val k = rows[0]
+            remember(tickers, Known(k.cluster, StoryMatch.key(k.title, linker.nameWords(tickers), named), k.publishedAt))
         }
         var added = 0
         db.inTransaction {
@@ -44,10 +56,12 @@ class Ingest(private val db: StockerDb) {
                 if (now - published > maxAgeMs) continue
 
                 val title = cleanTitle(TextUtil.stripHtml(c.raw.title), c.sourceName, c.raw.source)
-                if (title.length < 15) continue
+                if (title.length < 15 || StoryFilter.isNotAStory(title)) continue
                 val summary = cleanSummary(TextUtil.stripHtml(c.raw.summaryHtml), title)
-                val links = HashMap(linker.link(title, summary))
-                if (c.owner != null && (links[c.owner] ?: 0.0) < 0.5) links[c.owner] = 0.5
+                val links = HashMap(linker.link(title, summary, c.market))
+                // Google pads a company query with unrelated results, so the company must at least be mentioned.
+                if (c.owner != null && c.owner !in links && linker.mentions(c.owner, title)) links[c.owner] = 0.5
+                links.entries.removeAll { StoryFilter.isForeign(c.market, title, c.sourceName, inTitle = it.value != SUMMARY_ONLY) }
                 if (links.isEmpty()) continue
 
                 val id = TextUtil.hash(TextUtil.canonicalUrl(c.raw.link))
@@ -56,19 +70,23 @@ class Ingest(private val db: StockerDb) {
                     continue
                 }
 
-                val tokens = TextUtil.tokens(TextUtil.normalizeTitle(title))
+                val named = links.filterValues { it >= 1.0 }.keys.toSet()
+                val key = StoryMatch.key(title, linker.nameWords(links.keys), named)
+                val recapTag = StoryFilter.recapTag(title)
                 var cluster = id
-                if (tokens.size >= 4) {
-                    var best = 0.0
-                    for (k in known) {
+                var best = 0.0
+                for (ticker in links.keys) {
+                    for (k in known[ticker].orEmpty()) {
                         if (kotlin.math.abs(k.publishedAt - published) > dedupeWindowMs) continue
-                        val score = TextUtil.similarity(tokens, k.tokens)
-                        if (score > 0.0 && score > best) {
+                        val score = StoryMatch.score(key, k.key)
+                        if (score > best) {
                             best = score
                             cluster = k.cluster
                         }
                     }
                 }
+                // "X wins order from Reliance" is good news for X, not for Reliance.
+                val aboutOthers = links.keys.all { linker.isCounterparty(it, title) }
 
                 val article = Article(
                     id = id,
@@ -77,13 +95,13 @@ class Ingest(private val db: StockerDb) {
                     url = c.raw.link,
                     source = c.sourceName,
                     publishedAt = published,
-                    tag = EventTagger.tag(title, summary),
-                    tone = Sentiment.analyze(title, summary),
+                    tag = recapTag ?: EventTagger.tag(title, summary),
+                    tone = if (recapTag != null || aboutOthers) Tone.Neutral else Sentiment.analyze(title, summary),
                     credibility = c.credibility,
                     cluster = cluster,
                 )
                 db.insertArticle(article, now)
-                known.add(Known(id, cluster, tokens, published))
+                remember(links.keys.toSet(), Known(cluster, key, published))
                 for ((ticker, strength) in links) {
                     db.upsertLink(id, ticker, strength)
                 }
@@ -125,5 +143,10 @@ class Ingest(private val db: StockerDb) {
         val t = TextUtil.normalizeTitle(title)
         if (s.startsWith(t) && s.length < t.length + 40) return ""
         return if (summary.length > 700) summary.take(700).trimEnd() + "…" else summary
+    }
+
+    private companion object {
+        /** Strength [Linker] gives a company that is named only in the summary. */
+        const val SUMMARY_ONLY = 0.6
     }
 }

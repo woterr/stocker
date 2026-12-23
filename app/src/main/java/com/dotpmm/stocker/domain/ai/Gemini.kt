@@ -143,6 +143,7 @@ object Gemini {
         val sb = StringBuilder()
         sb.append("You summarise recent news about one listed company for a retail investor. ")
         sb.append("Use ONLY the numbered articles below. Do not use outside knowledge and do not predict the share price. ")
+        sb.append("Focus on what could still matter in the coming sessions; do not restate how the share price already moved. ")
         sb.append("Be neutral and concise. If articles conflict, say so. This is information, not investment advice.\n\n")
         sb.append("Company: $name ($ticker)\n")
         sb.append("A simple keyword tagger rated the overall tone as: $ruleTone\n\n")

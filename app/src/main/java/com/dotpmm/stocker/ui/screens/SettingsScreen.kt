@@ -21,6 +21,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -48,6 +49,7 @@ import com.dotpmm.stocker.settings.GrainLevel
 import com.dotpmm.stocker.settings.MetalFinish
 import com.dotpmm.stocker.settings.MotionLevel
 import com.dotpmm.stocker.settings.SettingsStore
+import com.dotpmm.stocker.work.RefreshScheduler
 import com.dotpmm.stocker.settings.ShapeLanguage
 import com.dotpmm.stocker.ui.Fmt
 import com.dotpmm.stocker.ui.components.SegmentedControl
@@ -82,6 +84,10 @@ fun SettingsScreen(settingsStore: SettingsStore, contentPadding: PaddingValues) 
     fun update(transform: (AppSettings) -> AppSettings) {
         settingsStore.update(transform)
         savedFlash = true
+    }
+
+    LaunchedEffect(settings.backgroundRefresh, settings.refreshHours) {
+        RefreshScheduler.schedule(context.applicationContext, settings.backgroundRefresh, settings.refreshHours)
     }
 
     LazyColumn(Modifier.fillMaxSize(), contentPadding = contentPadding) {

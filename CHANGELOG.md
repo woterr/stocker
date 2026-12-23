@@ -3,6 +3,26 @@
 All notable changes to Stocker are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+- **US news no longer appears under INDIA.** The INDIA / US switch on News was filtering by "has a ticker" and "has
+  several sources" instead of by market. Feeds now also only file stories under companies listed in their own market,
+  and US stock-commentary sites, ADR pieces and Wall Street wrap-ups are kept out of Indian news.
+- **Tone looks forward, not back.** Share-price moves no longer count as positive or negative; orders, results,
+  guidance, approvals, rating changes, penalties and similar catalysts do.
+- **One event is one story.** Reworded copies of the same story are now recognised across outlets, and the outlets
+  vote on its tone. Price-move reports and "stocks to watch" lists fold into one neutral entry each per stock per day,
+  on the stock's page only.
+- Unrelated Google News results, quote pages and shopping pages are no longer filed under a stock, and namesakes
+  (Reliance Power, SBI Life) no longer match Reliance or SBI.
+- The news source list, "Cluster duplicates", 14 and 30 day story windows, "Background refresh" and "Refresh interval"
+  settings now take effect. Previously they were saved but ignored.
+
+### Changed
+- Per-company news searches ask for catalysts instead of "shares OR stock".
+- Saved news is cleared once on update and fetched again, because old stories carry the old tones and links.
+
 ## [2.2.0] - 2026-11-19
 
 ### Added

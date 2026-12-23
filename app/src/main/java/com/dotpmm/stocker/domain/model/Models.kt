@@ -1,5 +1,7 @@
 package com.dotpmm.stocker.domain.model
 
+import com.dotpmm.stocker.domain.nlp.EventTagger
+
 enum class Tone { Positive, Neutral, Negative }
 
 enum class Market { India, US }
@@ -38,7 +40,10 @@ data class Article(
     val tone: Tone,
     val credibility: Double,
     val cluster: String,
-)
+) {
+    /** Replays past trading or merely lists stocks, as opposed to reporting something that can move the price next. */
+    val isRecap: Boolean get() = tag == EventTagger.PRICE_MOVE || tag == EventTagger.ROUNDUP
+}
 
 /** One story in a feed: the best article of a cluster plus the other outlets that ran it. */
 data class NewsItem(
@@ -46,6 +51,8 @@ data class NewsItem(
     val tickers: List<String>,
     val extraSources: List<String>,
     val impact: Double,
+    /** Markets of the followed companies in this story; drives the INDIA / US switch. */
+    val markets: Set<Market> = emptySet(),
 )
 
 data class UpcomingEvent(

@@ -16,6 +16,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import com.dotpmm.stocker.research.Band
 import com.dotpmm.stocker.research.CompanyRow
@@ -425,6 +427,34 @@ class ScreenRenderTest {
             }
         }
         shoot("21-news")
+    }
+
+    @Test
+    fun `news switch separates india from us`() {
+        val base = ScreenFixtures.newsItems
+        // Several sources and a ticker each: neither may decide the market.
+        val items = listOf(
+            base[0].copy(markets = setOf(com.dotpmm.stocker.domain.model.Market.India)),
+            base[2].copy(
+                article = base[2].article.copy(title = "Nvidia raises guidance"),
+                tickers = listOf("NVDA"),
+                markets = setOf(com.dotpmm.stocker.domain.model.Market.US),
+            ),
+        )
+        compose.setContent {
+            com.dotpmm.stocker.ui.theme.StockerTheme {
+                com.dotpmm.stocker.ui.screens.NewsFeedContent(
+                    items = items, watchlistEmpty = false, windowDays = 7,
+                    contentPadding = PaddingValues(bottom = 24.dp), onOpenArticle = {}, onRefresh = {},
+                )
+            }
+        }
+        compose.onNodeWithText("INDIA").performClick()
+        compose.onNodeWithText("Nvidia raises guidance").assertDoesNotExist()
+        compose.onNodeWithText(items[0].article.title).assertExists()
+        compose.onNodeWithText("US").performClick()
+        compose.onNodeWithText("Nvidia raises guidance").assertExists()
+        compose.onNodeWithText(items[0].article.title).assertDoesNotExist()
     }
 
     @Test

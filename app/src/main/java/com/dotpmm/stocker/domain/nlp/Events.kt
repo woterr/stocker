@@ -5,12 +5,18 @@ import java.time.ZoneId
 
 /** Rule-based event tag for a story (Results, Rating, M&A, ...). */
 object EventTagger {
+    /** Tag of stories that only report a trading move. They are shown once a day and never counted in the tone. */
+    const val PRICE_MOVE = "Price move"
+
+    /** Tag of lists that name many stocks ("Stocks to watch today"). Handled like [PRICE_MOVE]. */
+    const val ROUNDUP = "Roundup"
+
     private val rules: List<Pair<String, Regex>> = listOf(
         "Board meeting" to Regex("board meeting|board to consider|board to meet", RegexOption.IGNORE_CASE),
         "Dividend" to Regex("dividend|\\bbonus (issue|shares)|stock split|buyback|buy-back|record date|ex-date", RegexOption.IGNORE_CASE),
-        "Rating" to Regex("upgrade|downgrade|target price|price target|initiates coverage|reiterates|brokerage|overweight|underweight", RegexOption.IGNORE_CASE),
+        "Rating" to Regex("\\bupgrade[sd]\\b|rating upgrade|downgrade|target price|price target|initiates coverage|reiterates|brokerage|overweight|underweight", RegexOption.IGNORE_CASE),
         "M&A" to Regex("acquire|acquisition|merger|demerger|takeover|buyout|joint venture|divest|open offer|\\bstake in\\b", RegexOption.IGNORE_CASE),
-        "Order win" to Regex("\\border(s)? (worth|of|win|book)|bags|wins (an? )?(order|contract)|secures|letter of award|awarded|contract", RegexOption.IGNORE_CASE),
+        "Order win" to Regex("\\border(s)? (worth|win|book|of (rs|₹|\\$|\\d))|bags|wins (an? )?(order|contract)|secures|letter of award|awarded|contract", RegexOption.IGNORE_CASE),
         "Regulatory" to Regex("\\bsebi\\b|\\brbi\\b|\\bcci\\b|\\bnclt\\b|tribunal|penalty|\\bprobe\\b|\\bcbi\\b|show.cause|investigation|antitrust|\\bfda\\b|\\bsec\\b|court", RegexOption.IGNORE_CASE),
         "Fundraise" to Regex("\\bipo\\b|\\bqip\\b|rights issue|fund.?rais|\\bncd\\b|\\bfpo\\b|\\bofs\\b|preferential (issue|allotment)", RegexOption.IGNORE_CASE),
         "Block deal" to Regex("block deal|bulk deal|stake sale|promoter (sells|selling)", RegexOption.IGNORE_CASE),

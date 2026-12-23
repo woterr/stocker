@@ -44,23 +44,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 fun NewsTab(onOpenArticle: (String) -> Unit, contentPadding: PaddingValues) {
     val store = StockerApp.instance.store
     val settings = LocalSettings.current
-    val items by rememberQuery(emptyList<NewsItem>()) { store.allNews() }
+    val items by rememberQuery(emptyList<NewsItem>(), settings.newsWindowDays, settings.clusterDuplicates) { store.allNews() }
     val watchlist by store.watchlist.collectAsState()
-    val refresh by store.refresh.collectAsState()
-    var filter by rememberSaveable { mutableIntStateOf(0) }
-
-    val markets = remember(watchlist) { watchlist.associate { it.ticker to it.market } }
-    val visible = remember(items, filter, markets, settings.newsWindowDays) {
+    val visible = remember(items, settings.newsWindowDays) {
         val cutoff = System.currentTimeMillis() - settings.newsWindowDays * 24L * 3_600_000
-        items.filter { item ->
-            val fresh = item.article.publishedAt >= cutoff
-            val matches = when (filter) {
-                1 -> item.tickers.any { markets[it] == Market.India }
-                2 -> item.tickers.any { markets[it] == Market.US }
-                else -> true
-            }
-            fresh && matches
-        }
+        items.filter { it.article.publishedAt >= cutoff }
     }
 
     NewsFeedContent(
@@ -86,8 +74,8 @@ fun NewsFeedContent(
     var filter by rememberSaveable { mutableIntStateOf(0) }
     val visible = remember(items, filter) {
         when (filter) {
-            1 -> items.filter { it.tickers.isNotEmpty() }
-            2 -> items.filter { it.extraSources.isNotEmpty() }
+            1 -> items.filter { Market.India in it.markets }
+            2 -> items.filter { Market.US in it.markets }
             else -> items
         }
     }

@@ -26,8 +26,8 @@ import com.dotpmm.stocker.domain.model.ToneCounts
 import com.dotpmm.stocker.domain.model.UpcomingEvent
 import com.dotpmm.stocker.domain.model.WatchStock
 import com.dotpmm.stocker.domain.nlp.Credibility
-import com.dotpmm.stocker.domain.nlp.Impact
 import com.dotpmm.stocker.domain.nlp.TextUtil
+import com.dotpmm.stocker.settings.AppSettings
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -57,7 +57,7 @@ import kotlin.coroutines.cancellation.CancellationException
 data class RangeSpec(val label: String, val range: String, val interval: String, val caption: String, val ttlMs: Long)
 
 /** Single source of truth for the UI: watchlist, stored news, refresh engine, charts and AI summaries. */
-class StockerStore(context: Context) {
+class StockerStore(context: Context, private val settings: () -> AppSettings = { AppSettings() }) {
     val prefs = AppPrefs(context)
     private val db = StockerDb(context)
     private val ingest = Ingest(db)
@@ -80,9 +80,10 @@ class StockerStore(context: Context) {
     private fun bump() = _version.update { it + 1 }
 
     companion object {
-        const val TONE_WINDOW_MS = 3L * 24 * 3_600_000
-        const val NEWS_WINDOW_MS = 7L * 24 * 3_600_000
-        const val KEEP_MS = 14L * 24 * 3_600_000
+        private const val DAY_MS = 24L * 3_600_000
+        const val TONE_WINDOW_MS = 3 * DAY_MS
+        /** The longest story window offered in Settings. */
+        const val KEEP_MS = 30 * DAY_MS
         const val STALE_MS = 2L * 3_600_000
 
         val ranges = listOf(
@@ -122,29 +123,13 @@ class StockerStore(context: Context) {
 
     private fun today(): Long = LocalDate.now(zone).toEpochDay()
 
-    private fun collapse(rows: List<LinkedArticle>, now: Long): List<NewsItem> {
-        val byArticle = LinkedHashMap<String, MutableList<LinkedArticle>>()
-        for (r in rows) byArticle.getOrPut(r.article.id) { ArrayList() }.add(r)
-        val byCluster = LinkedHashMap<String, MutableList<List<LinkedArticle>>>()
-        for (links in byArticle.values) byCluster.getOrPut(links[0].article.cluster) { ArrayList() }.add(links)
-        return byCluster.values.map { group ->
-            val rep = group.maxWith(compareBy<List<LinkedArticle>>({ it[0].article.credibility }, { it[0].article.publishedAt }))
-            val a = rep[0].article
-            val sources = group.map { it[0].article.source }.distinct().filter { it != a.source }
-            val tickers = group.flatMap { g -> g.map { it.ticker } }.distinct()
-            val strength = rep.maxOf { it.strength }
-            NewsItem(a, tickers, sources, Impact.score(a.credibility, strength, a.publishedAt, now, a.tone, sources.size))
-        }.sortedByDescending { it.article.publishedAt }
-    }
+    private fun collapse(rows: List<LinkedArticle>, now: Long): List<NewsItem> =
+        Stories.collapse(rows, now, _watchlist.value.associate { it.ticker to it.market }, settings().clusterDuplicates)
 
-    fun toneCounts(items: List<NewsItem>, now: Long = System.currentTimeMillis()): ToneCounts {
-        val recent = items.filter { now - it.article.publishedAt <= TONE_WINDOW_MS }
-        return ToneCounts(
-            positive = recent.count { it.article.tone == Tone.Positive },
-            neutral = recent.count { it.article.tone == Tone.Neutral },
-            negative = recent.count { it.article.tone == Tone.Negative },
-        )
-    }
+    fun toneCounts(items: List<NewsItem>, now: Long = System.currentTimeMillis()): ToneCounts =
+        Stories.toneCounts(items, now - TONE_WINDOW_MS)
+
+    private fun newsWindowMs(): Long = settings().newsWindowDays * DAY_MS
 
     private fun overallTone(c: ToneCounts): Tone {
         val net = c.positive - c.negative
@@ -168,7 +153,7 @@ class StockerStore(context: Context) {
             } else {
                 null
             }
-            StockRow(stock, quote, items.size, overallTone(toneCounts(items, now)))
+            StockRow(stock, quote, items.count { !it.article.isRecap }, overallTone(toneCounts(items, now)))
         }
     }
 
@@ -185,13 +170,14 @@ class StockerStore(context: Context) {
 
     suspend fun newsFor(ticker: String, top: Boolean): List<NewsItem> = withContext(Dispatchers.IO) {
         val now = System.currentTimeMillis()
-        val items = collapse(db.linked(ticker, now - NEWS_WINDOW_MS, 600), now)
+        val items = collapse(db.linked(ticker, now - newsWindowMs(), 1200), now)
         if (top) items.sortedByDescending { it.impact } else items
     }
 
+    /** The combined feed: what can move the followed stocks next. Price-move reports stay on the stock's own page. */
     suspend fun allNews(): List<NewsItem> = withContext(Dispatchers.IO) {
         val now = System.currentTimeMillis()
-        collapse(db.linked(null, now - NEWS_WINDOW_MS, 2500), now).take(200)
+        collapse(db.linked(null, now - newsWindowMs(), 6000), now).filter { !it.article.isRecap }
     }
 
     suspend fun eventsUpcoming(): List<UpcomingEvent> = withContext(Dispatchers.IO) {
@@ -265,7 +251,7 @@ class StockerStore(context: Context) {
         val key = prefs.geminiKey
         if (key.isBlank()) throw GeminiException("Add your Gemini key in Settings first.")
         val now = System.currentTimeMillis()
-        val items = newsFor(ticker, top = true).take(25)
+        val items = newsFor(ticker, top = true).filter { !it.article.isRecap }.take(25)
         if (items.isEmpty()) throw GeminiException("No recent news to summarise yet. Refresh first.")
         val articles = items.map { it.article }
         val tone = toneLabel(toneCounts(items, now))
@@ -297,7 +283,11 @@ class StockerStore(context: Context) {
 
     fun refreshIfStale() {
         if (_watchlist.value.isEmpty()) return
-        if (System.currentTimeMillis() - prefs.lastRefresh > STALE_MS) launchRefresh()
+        scope.launch {
+            // An empty store with a recent refresh time means an app update cleared stories saved in an older format.
+            val stale = System.currentTimeMillis() - prefs.lastRefresh > STALE_MS
+            if (stale || !withContext(Dispatchers.IO) { db.hasNews() }) refresh()
+        }
     }
 
     suspend fun refresh(only: String? = null) {
@@ -333,7 +323,9 @@ class StockerStore(context: Context) {
         val tasks = ArrayList<suspend () -> Unit>()
 
         if (only == null) {
+            val enabled = settings().newsSources
             for (src in Sources.generic) {
+                if (src.id !in enabled) continue
                 if (src.market == Market.India && !hasIndia) continue
                 if (src.market == Market.US && !hasUs) continue
                 tasks.add {
@@ -344,7 +336,7 @@ class StockerStore(context: Context) {
                         for (raw in items) {
                             val name = if (src.kind == SourceKind.GoogleNews) (raw.source ?: src.name) else src.name
                             val cred = if (src.kind == SourceKind.GoogleNews) Credibility.forPublisher(name) else src.credibility
-                            candidates.add(Candidate(raw, name, cred, null))
+                            candidates.add(Candidate(raw, name, cred, null, src.market))
                         }
                         db.recordHealth(src.id, src.name, true, items.size, null, System.currentTimeMillis())
                         okCount.incrementAndGet()
@@ -365,7 +357,7 @@ class StockerStore(context: Context) {
                     val items = FeedParser.parse(response.body)
                     for (raw in items) {
                         val name = raw.source ?: "Google News"
-                        candidates.add(Candidate(raw, name, Credibility.forPublisher(name), stock.ticker))
+                        candidates.add(Candidate(raw, name, Credibility.forPublisher(name), stock.ticker, stock.market))
                     }
                     companyItems.addAndGet(items.size)
                     companyOk.incrementAndGet()

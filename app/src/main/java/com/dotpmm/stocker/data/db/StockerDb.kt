@@ -13,10 +13,12 @@ import com.dotpmm.stocker.domain.model.UpcomingEvent
 /** An article joined with one linked ticker. */
 data class LinkedArticle(val article: Article, val ticker: String, val strength: Double)
 
-/** Lightweight record used for duplicate detection. */
-data class KnownArticle(val id: String, val cluster: String, val title: String, val publishedAt: Long)
+/** Lightweight record used for duplicate detection; one per article and linked ticker. */
+data class KnownArticle(
+    val id: String, val cluster: String, val title: String, val publishedAt: Long, val ticker: String, val strength: Double,
+)
 
-class StockerDb(context: Context) : SQLiteOpenHelper(context.applicationContext, "stocker.db", null, 2) {
+class StockerDb(context: Context) : SQLiteOpenHelper(context.applicationContext, "stocker.db", null, 3) {
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
@@ -60,6 +62,10 @@ class StockerDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
                     "fetched_at INTEGER NOT NULL, body TEXT NOT NULL)",
             )
         }
+        if (oldVersion < 3) {
+            // Stories saved earlier carry the old market links, tones and clusters. They are refetched on next refresh.
+            for (table in listOf("articles", "article_stock", "events", "ai_cache")) db.execSQL("DELETE FROM $table")
+        }
     }
 
     fun <T> inTransaction(block: () -> T): T {
@@ -87,6 +93,8 @@ class StockerDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
     }
 
     // ---- articles ----
+
+    fun hasNews(): Boolean = readableDatabase.rawQuery("SELECT 1 FROM articles LIMIT 1", null).use { it.moveToFirst() }
 
     fun hasArticle(id: String): Boolean =
         readableDatabase.rawQuery("SELECT 1 FROM articles WHERE id=? LIMIT 1", arrayOf(id)).use { it.moveToFirst() }
@@ -133,11 +141,14 @@ class StockerDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
 
     fun recentForDedupe(sinceMs: Long): List<KnownArticle> =
         readableDatabase.rawQuery(
-            "SELECT id, cluster, title, published_at FROM articles WHERE published_at>=?",
+            "SELECT a.id, a.cluster, a.title, a.published_at, s.ticker, s.strength FROM articles a " +
+                "JOIN article_stock s ON s.article_id=a.id WHERE a.published_at>=?",
             arrayOf(sinceMs.toString()),
         ).use { c ->
             val out = ArrayList<KnownArticle>()
-            while (c.moveToNext()) out.add(KnownArticle(c.getString(0), c.getString(1), c.getString(2), c.getLong(3)))
+            while (c.moveToNext()) {
+                out.add(KnownArticle(c.getString(0), c.getString(1), c.getString(2), c.getLong(3), c.getString(4), c.getDouble(5)))
+            }
             out
         }
 

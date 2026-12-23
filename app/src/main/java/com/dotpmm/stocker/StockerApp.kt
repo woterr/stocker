@@ -7,13 +7,13 @@ import com.dotpmm.stocker.work.RefreshScheduler
 
 /** Application shell: the single data store, the settings store, and the background refresh. */
 class StockerApp : Application() {
-    val store: StockerStore by lazy { StockerStore(this) }
+    val store: StockerStore by lazy { StockerStore(this) { settings.settings } }
     val settings: SettingsStore by lazy { SettingsStore(this) }
 
     override fun onCreate() {
         super.onCreate()
         instance = this
-        RefreshScheduler.schedule(this)
+        settings.settings.let { RefreshScheduler.schedule(this, it.backgroundRefresh, it.refreshHours) }
     }
 
     companion object {

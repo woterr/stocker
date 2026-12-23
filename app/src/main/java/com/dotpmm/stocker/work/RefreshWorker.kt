@@ -20,12 +20,21 @@ class RefreshWorker(context: Context, params: WorkerParameters) : CoroutineWorke
 }
 
 object RefreshScheduler {
-    private const val NAME = "stocker-refresh-12h"
+    private const val NAME = "stocker-refresh"
+    /** Name used before the interval became a setting. */
+    private const val OLD_NAME = "stocker-refresh-12h"
 
-    fun schedule(context: Context) {
-        val request = PeriodicWorkRequestBuilder<RefreshWorker>(12, TimeUnit.HOURS)
+    /** Applies the background-refresh settings. Safe to call repeatedly: an unchanged schedule keeps its timing. */
+    fun schedule(context: Context, enabled: Boolean, hours: Int) {
+        val manager = WorkManager.getInstance(context)
+        manager.cancelUniqueWork(OLD_NAME)
+        if (!enabled) {
+            manager.cancelUniqueWork(NAME)
+            return
+        }
+        val request = PeriodicWorkRequestBuilder<RefreshWorker>(hours.toLong(), TimeUnit.HOURS)
             .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
             .build()
-        WorkManager.getInstance(context).enqueueUniquePeriodicWork(NAME, ExistingPeriodicWorkPolicy.KEEP, request)
+        manager.enqueueUniquePeriodicWork(NAME, ExistingPeriodicWorkPolicy.UPDATE, request)
     }
 }

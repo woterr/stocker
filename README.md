@@ -76,7 +76,7 @@ render fully drawn, the ticker stops rolling, and the burst never fires.
 - [x] News from about 20 sources: ET, Mint, BusinessLine, NDTV Profit, Pulse, SEBI, RBI, CNBC,
       MarketWatch, plus Moneycontrol, Business Standard, CNBC-TV18 and Financial Express
 - [x] Per-company sorting without AI: entity linking, duplicate clustering, event tags
-- [x] Rule-based tone per story and per stock
+- [x] Rule-based, forward-looking tone per story and per stock (past price moves are not counted)
 - [x] Upcoming events (results, board meetings, record dates) detected from news
 - [x] Prices, 1D–1Y charts and NIFTY 50 / SENSEX
 - [x] Reader view with related coverage and a link to the original
